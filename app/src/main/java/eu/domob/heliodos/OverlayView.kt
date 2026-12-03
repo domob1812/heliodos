@@ -70,6 +70,13 @@ class OverlayView @JvmOverloads constructor(
     private var observerLatitude: Double = 0.0
     private var magneticDeclinationRad: Double? = null
 
+    private var sensorAzimuthOffsetRad = 0.0
+    private var draggingAzimuth = false
+    private var dragStartX = 0f
+    private var dragStartY = 0f
+    private var dragStartAzimuthRad: Double? = null
+    private var dragStartOffsetRad = 0.0
+
     private var prefsLoaded = false
     private val pathEnabled = mutableMapOf<String, Boolean>()
     private val pathColors = mutableMapOf<String, Int>()
@@ -238,6 +245,72 @@ class OverlayView @JvmOverloads constructor(
         invalidate()
     }
 
+    private fun rawAzimuthAt(x: Float, y: Float): Double? {
+        val projection = cameraFeedView?.projection ?: return null
+        val R = rotationMatrix ?: return null
+
+        projection.setViewSize(width, height)
+        val (cameraX, cameraY, cameraZ) = projection.unproject(x, y) ?: return null
+
+        val deviceX = cameraX
+        val deviceY = -cameraY
+        val deviceZ = -cameraZ
+
+        val worldX = R[0] * deviceX + R[1] * deviceY + R[2] * deviceZ
+        val worldY = R[3] * deviceX + R[4] * deviceY + R[5] * deviceZ
+
+        if (worldX == 0f && worldY == 0f) {
+            return null
+        }
+
+        var azimuth = atan2(worldX.toDouble(), worldY.toDouble())
+        if (azimuth < 0.0) {
+            azimuth += 2.0 * Math.PI
+        }
+        return azimuth
+    }
+
+    fun beginAzimuthDrag(x: Float, y: Float) {
+        draggingAzimuth = true
+        dragStartX = x
+        dragStartY = y
+        dragStartOffsetRad = sensorAzimuthOffsetRad
+        dragStartAzimuthRad = rawAzimuthAt(x, y)
+    }
+
+    fun updateAzimuthDrag(x: Float, y: Float) {
+        if (!draggingAzimuth) return
+
+        val startAzimuth = dragStartAzimuthRad
+            ?: rawAzimuthAt(dragStartX, dragStartY)?.also { dragStartAzimuthRad = it }
+            ?: return
+        val currentAzimuth = rawAzimuthAt(x, y) ?: return
+
+        val delta = Math.IEEEremainder(startAzimuth - currentAzimuth, 2.0 * Math.PI)
+        sensorAzimuthOffsetRad = Math.IEEEremainder(
+            dragStartOffsetRad + delta,
+            2.0 * Math.PI
+        )
+        invalidate()
+    }
+
+    fun endAzimuthDrag(x: Float, y: Float) {
+        updateAzimuthDrag(x, y)
+        draggingAzimuth = false
+        dragStartAzimuthRad = null
+    }
+
+    fun resetAzimuthOffset() {
+        if (sensorAzimuthOffsetRad != 0.0) {
+            sensorAzimuthOffsetRad = 0.0
+            invalidate()
+        }
+    }
+
+    fun hasAzimuthOffset(): Boolean {
+        return abs(sensorAzimuthOffsetRad) > 1e-9
+    }
+
     fun setPositionAndTime(latitude: Double, longitude: Double, altitude: Double, time: Long) {
         val sun = BodyPosition(latitude, longitude, altitude, Body.Sun)
         bodyPositionSun = sun
@@ -277,9 +350,10 @@ class OverlayView @JvmOverloads constructor(
     }
 
     private fun project(azimuth: Double, altitude: Double): Pair<Float, Float>? {
+        val correctedAzimuth = azimuth - sensorAzimuthOffsetRad
         val r = cos(altitude)
-        val worldX = (sin(azimuth) * r).toFloat()
-        val worldY = (cos(azimuth) * r).toFloat()
+        val worldX = (sin(correctedAzimuth) * r).toFloat()
+        val worldY = (cos(correctedAzimuth) * r).toFloat()
         val worldZ = sin(altitude).toFloat()
 
         val camProjection = cameraFeedView?.projection ?: return null
@@ -325,10 +399,10 @@ class OverlayView @JvmOverloads constructor(
         val centerPos = viewCenterDirection(matrix)
 
         val azRad = if (crosshairMagnetic) {
-            centerPos.azimuth
+            centerPos.azimuth + sensorAzimuthOffsetRad
         } else {
             val declination = magneticDeclinationRad ?: return
-            centerPos.azimuth + declination
+            centerPos.azimuth + declination + sensorAzimuthOffsetRad
         }
 
         val azDeg = normalizeAzimuthDegrees(Math.toDegrees(azRad))

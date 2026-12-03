@@ -16,6 +16,16 @@ class CameraProjection(characteristics: CameraCharacteristics) {
     private var viewWidth: Int = 0
     private var viewHeight: Int = 0
 
+    private data class Geometry(
+        val sensorWidthPx: Float,
+        val sensorHeightPx: Float,
+        val focalPxX: Float,
+        val focalPxY: Float,
+        val scale: Float,
+        val cropX: Float,
+        val cropY: Float
+    )
+
     init {
         val focalLengths = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
         focalLengthMm = focalLengths?.firstOrNull() ?: 4.0f
@@ -40,6 +50,60 @@ class CameraProjection(characteristics: CameraCharacteristics) {
         viewHeight = height
     }
 
+    private fun geometry(): Geometry? {
+        if (viewWidth <= 0 || viewHeight <= 0) return null
+
+        // Account for sensor orientation: when sensorOrientation is 90 or 270,
+        // the sensor's native width/height are swapped relative to the displayed image.
+        val isRotated = sensorOrientation == 90 || sensorOrientation == 270
+        val effectiveSensorWidth = if (isRotated) sensorSizePx.height else sensorSizePx.width
+        val effectiveSensorHeight = if (isRotated) sensorSizePx.width else sensorSizePx.height
+        val effectiveSensorMmWidth = if (isRotated) sensorSizeMm.height else sensorSizeMm.width
+        val effectiveSensorMmHeight = if (isRotated) sensorSizeMm.width else sensorSizeMm.height
+
+        if (effectiveSensorWidth <= 0 || effectiveSensorHeight <= 0 ||
+            effectiveSensorMmWidth <= 0f || effectiveSensorMmHeight <= 0f
+        ) {
+            return null
+        }
+
+        // Focal length in pixels (on sensor, in the orientation matching the display)
+        val fxSensor = focalLengthMm / effectiveSensorMmWidth * effectiveSensorWidth
+        val fySensor = focalLengthMm / effectiveSensorMmHeight * effectiveSensorHeight
+        if (fxSensor <= 0f || fySensor <= 0f) return null
+
+        // Map sensor coordinates to view coordinates.
+        // The preview is typically scaled to fill the view (center-crop).
+        val sensorAspect = effectiveSensorWidth.toFloat() / effectiveSensorHeight
+        val viewAspect = viewWidth.toFloat() / viewHeight
+
+        val scale: Float
+        val cropX: Float
+        val cropY: Float
+        if (viewAspect > sensorAspect) {
+            // View is wider than sensor: sensor height is cropped
+            scale = viewWidth.toFloat() / effectiveSensorWidth
+            cropX = 0f
+            cropY = (effectiveSensorHeight - viewHeight / scale) / 2.0f
+        } else {
+            // View is taller than sensor: sensor width is cropped
+            scale = viewHeight.toFloat() / effectiveSensorHeight
+            cropX = (effectiveSensorWidth - viewWidth / scale) / 2.0f
+            cropY = 0f
+        }
+        if (scale <= 0f) return null
+
+        return Geometry(
+            sensorWidthPx = effectiveSensorWidth.toFloat(),
+            sensorHeightPx = effectiveSensorHeight.toFloat(),
+            focalPxX = fxSensor,
+            focalPxY = fySensor,
+            scale = scale,
+            cropX = cropX,
+            cropY = cropY
+        )
+    }
+
     /**
      * Projects a 3D point in device coordinates to 2D view coordinates.
      *
@@ -52,47 +116,33 @@ class CameraProjection(characteristics: CameraCharacteristics) {
      */
     fun project(x: Float, y: Float, z: Float): Pair<Float, Float>? {
         if (z <= 0) return null
-
-        // Account for sensor orientation: when sensorOrientation is 90 or 270,
-        // the sensor's native width/height are swapped relative to the displayed image.
-        val isRotated = sensorOrientation == 90 || sensorOrientation == 270
-        val effectiveSensorWidth = if (isRotated) sensorSizePx.height else sensorSizePx.width
-        val effectiveSensorHeight = if (isRotated) sensorSizePx.width else sensorSizePx.height
-        val effectiveSensorMmWidth = if (isRotated) sensorSizeMm.height else sensorSizeMm.width
-        val effectiveSensorMmHeight = if (isRotated) sensorSizeMm.width else sensorSizeMm.height
-
-        // Focal length in pixels (on sensor, in the orientation matching the display)
-        val fxSensor = focalLengthMm / effectiveSensorMmWidth * effectiveSensorWidth
-        val fySensor = focalLengthMm / effectiveSensorMmHeight * effectiveSensorHeight
+        val geometry = geometry() ?: return null
 
         // Project to sensor coordinates (pinhole model)
-        val xSensor = fxSensor * (x / z) + effectiveSensorWidth / 2.0f
-        val ySensor = fySensor * (y / z) + effectiveSensorHeight / 2.0f
+        val xSensor = geometry.focalPxX * (x / z) + geometry.sensorWidthPx / 2.0f
+        val ySensor = geometry.focalPxY * (y / z) + geometry.sensorHeightPx / 2.0f
 
-        // Map sensor coordinates to view coordinates
-        // The preview is typically scaled to fill the view (center-crop)
-        val sensorAspect = effectiveSensorWidth.toFloat() / effectiveSensorHeight
-        val viewAspect = viewWidth.toFloat() / viewHeight
-
-        val xView: Float
-        val yView: Float
-
-        if (viewAspect > sensorAspect) {
-            // View is wider than sensor: sensor height is cropped
-            val scale = viewWidth.toFloat() / effectiveSensorWidth
-            val visibleSensorHeight = viewHeight / scale
-            val cropY = (effectiveSensorHeight - visibleSensorHeight) / 2.0f
-            xView = xSensor * scale
-            yView = (ySensor - cropY) * scale
-        } else {
-            // View is taller than sensor: sensor width is cropped
-            val scale = viewHeight.toFloat() / effectiveSensorHeight
-            val visibleSensorWidth = viewWidth / scale
-            val cropX = (effectiveSensorWidth - visibleSensorWidth) / 2.0f
-            xView = (xSensor - cropX) * scale
-            yView = ySensor * scale
-        }
+        val xView = (xSensor - geometry.cropX) * geometry.scale
+        val yView = (ySensor - geometry.cropY) * geometry.scale
 
         return Pair(xView, yView)
+    }
+
+    /**
+     * Converts a 2D view coordinate back to a camera-space ray direction.
+     *
+     * The returned vector points into the scene with a positive Z component and is
+     * consistent with the camera coordinates accepted by [project].
+     */
+    fun unproject(xView: Float, yView: Float): Triple<Float, Float, Float>? {
+        val geometry = geometry() ?: return null
+
+        val xSensor = xView / geometry.scale + geometry.cropX
+        val ySensor = yView / geometry.scale + geometry.cropY
+
+        val xOverZ = (xSensor - geometry.sensorWidthPx / 2.0f) / geometry.focalPxX
+        val yOverZ = (ySensor - geometry.sensorHeightPx / 2.0f) / geometry.focalPxY
+
+        return Triple(xOverZ, yOverZ, 1f)
     }
 }

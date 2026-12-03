@@ -27,6 +27,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
     private lateinit var sensorManager: SensorManager
     private lateinit var locationManager: LocationManager
     private var rotationSensor: Sensor? = null
+    private var azimuthOffsetWasZeroAtDragStart = true
 
     companion object {
         private const val PERMISSION_REQUEST_CODE = 1
@@ -47,6 +48,26 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
 
         cameraFeedView.onSingleTap = {
             showAboutDialog()
+        }
+        cameraFeedView.onDoubleTap = {
+            overlayView.resetAzimuthOffset()
+        }
+        cameraFeedView.onAzimuthDragStart = { x, y ->
+            azimuthOffsetWasZeroAtDragStart = !overlayView.hasAzimuthOffset()
+            overlayView.beginAzimuthDrag(x, y)
+        }
+        cameraFeedView.onAzimuthDrag = { x, y ->
+            overlayView.updateAzimuthDrag(x, y)
+        }
+        cameraFeedView.onAzimuthDragEnd = { x, y ->
+            overlayView.endAzimuthDrag(x, y)
+            if (azimuthOffsetWasZeroAtDragStart && overlayView.hasAzimuthOffset()) {
+                Toast.makeText(
+                    this,
+                    R.string.azimuth_correction_applied,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 

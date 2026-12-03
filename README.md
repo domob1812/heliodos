@@ -10,6 +10,7 @@ This is particularly useful for planning in gardening or real estate, helping yo
 *   **Flexible Location**: Uses your GPS location automatically, or lets you set any place on Earth manually.
 *   **Custom Time**: Simulate the sun's position at any time of day, not just right now.
 *   **Camera Selection**: Pinch to zoom to cycle through available back cameras (wide-angle, normal, telephoto).
+*   **Azimuth Calibration**: Swipe across the view to align the overlay with the real sun or moon, correcting horizontal heading offsets. The correction lasts only for the current session and can be reset with a double tap.
 *   **Customisable Colours**: Toggle individual paths on or off and pick custom colours for each in the settings.
 *   **Crosshair Readout**: Optionally display a centre crosshair with the azimuth (true or magnetic north) and altitude where the camera is pointing.
 

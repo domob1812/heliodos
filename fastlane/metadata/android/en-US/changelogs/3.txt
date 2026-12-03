@@ -1,2 +1,5 @@
 - Optional crosshair at the view centre showing the azimuth (true or magnetic
   north) and altitude it points at (disabled by default in the settings)
+- Swipe across the view to calibrate the azimuth and align the overlay with
+  the real sun or moon; the correction lasts for the current session, and a
+  double tap resets it

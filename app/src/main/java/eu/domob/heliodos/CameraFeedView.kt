@@ -46,11 +46,48 @@ class CameraFeedView @JvmOverloads constructor(
     private var cumulativeScale: Float = 1f
     private var switchedDuringGesture: Boolean = false
 
+    private var azimuthDragging = false
+    private var multiTouchGesture = false
+    private var downX = 0f
+    private var downY = 0f
+    private var lastAzimuthX = 0f
+    private var lastAzimuthY = 0f
+
     var onSingleTap: (() -> Unit)? = null
+    var onDoubleTap: (() -> Unit)? = null
+    var onAzimuthDragStart: ((Float, Float) -> Unit)? = null
+    var onAzimuthDrag: ((Float, Float) -> Unit)? = null
+    var onAzimuthDragEnd: ((Float, Float) -> Unit)? = null
 
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             onSingleTap?.invoke()
+            return true
+        }
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            onDoubleTap?.invoke()
+            return true
+        }
+
+        override fun onScroll(
+            e1: MotionEvent?,
+            e2: MotionEvent,
+            distanceX: Float,
+            distanceY: Float
+        ): Boolean {
+            if (scaleGestureDetector.isInProgress || e2.pointerCount > 1 || multiTouchGesture) {
+                return true
+            }
+
+            if (!azimuthDragging) {
+                azimuthDragging = true
+                onAzimuthDragStart?.invoke(downX, downY)
+            }
+
+            lastAzimuthX = e2.x
+            lastAzimuthY = e2.y
+            onAzimuthDrag?.invoke(e2.x, e2.y)
             return true
         }
     })
@@ -94,8 +131,34 @@ class CameraFeedView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                azimuthDragging = false
+                multiTouchGesture = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                multiTouchGesture = true
+                if (azimuthDragging) {
+                    onAzimuthDragEnd?.invoke(lastAzimuthX, lastAzimuthY)
+                    azimuthDragging = false
+                }
+            }
+        }
+
         scaleGestureDetector.onTouchEvent(event)
         gestureDetector.onTouchEvent(event)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (azimuthDragging) {
+                    onAzimuthDragEnd?.invoke(event.x, event.y)
+                    azimuthDragging = false
+                }
+            }
+        }
+
         return true
     }
 
