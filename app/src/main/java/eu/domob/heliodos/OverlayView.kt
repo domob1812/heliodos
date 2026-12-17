@@ -84,6 +84,8 @@ class OverlayView @JvmOverloads constructor(
     private var crosshairMagnetic = false
     private var liveTimeEnabled = false
 
+    private var pendingTime: Long? = null
+
     private val density = resources.displayMetrics.density
 
     private val paintText = Paint().apply {
@@ -312,6 +314,22 @@ class OverlayView @JvmOverloads constructor(
         return abs(sensorAzimuthOffsetRad) > 1e-9
     }
 
+    /** Sets the time to display without re-resolving location (used by the time control bar). */
+    fun setTime(time: Long) {
+        liveTimeEnabled = false
+        pendingTime = time
+        invalidate()
+    }
+
+    /** Updates whether the overlay shows live (current) time. */
+    fun setLiveTime(live: Boolean) {
+        liveTimeEnabled = live
+        if (!live) {
+            pendingTime = referenceTime
+        }
+        invalidate()
+    }
+
     fun setPositionAndTime(latitude: Double, longitude: Double, altitude: Double, time: Long) {
         val sun = BodyPosition(latitude, longitude, altitude, Body.Sun)
         bodyPositionSun = sun
@@ -477,6 +495,13 @@ class OverlayView @JvmOverloads constructor(
         }
 
         val sun = bodyPositionSun!!
+
+        val pendingTime = pendingTime
+        if (pendingTime != null) {
+            referenceTime = pendingTime
+            magneticDeclinationRad = sun.getMagneticDeclination(pendingTime)
+            this.pendingTime = null
+        }
 
         val time = if (liveTimeEnabled) System.currentTimeMillis() else referenceTime
 
