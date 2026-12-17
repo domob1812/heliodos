@@ -82,6 +82,7 @@ class OverlayView @JvmOverloads constructor(
     private val pathColors = mutableMapOf<String, Int>()
     private var showCrosshair = false
     private var crosshairMagnetic = false
+    private var liveTimeEnabled = false
 
     private val density = resources.displayMetrics.density
 
@@ -347,6 +348,7 @@ class OverlayView @JvmOverloads constructor(
         pathColors["moon_current"] = prefs.getInt("color_moon_current", Color.WHITE)
         showCrosshair = prefs.getBoolean("show_crosshair", false)
         crosshairMagnetic = prefs.getBoolean("crosshair_magnetic", false)
+        liveTimeEnabled = prefs.getBoolean("use_current_time", true)
     }
 
     private fun project(azimuth: Double, altitude: Double): Pair<Float, Float>? {
@@ -476,7 +478,9 @@ class OverlayView @JvmOverloads constructor(
 
         val sun = bodyPositionSun!!
 
-        val solstices = sun.getSolstices(referenceTime)
+        val time = if (liveTimeEnabled) System.currentTimeMillis() else referenceTime
+
+        val solstices = sun.getSolstices(time)
         if (observerLatitude >= 0) {
             if (pathEnabled["solstice_high"] == true) {
                 drawBodyPath(canvas, sun, solstices.june, 10f,
@@ -498,15 +502,15 @@ class OverlayView @JvmOverloads constructor(
         }
 
         if (pathEnabled["equinox"] == true) {
-            drawBodyPath(canvas, sun, sun.getMarchEquinox(referenceTime), 10f,
+            drawBodyPath(canvas, sun, sun.getMarchEquinox(time), 10f,
                 pathColors["equinox"] ?: Color.GREEN)
         }
 
         if (pathEnabled["sun_current"] == true) {
             val currentColor = pathColors["sun_current"] ?: Color.YELLOW
-            drawBodyPath(canvas, sun, referenceTime, 3f, currentColor)
-            drawHourTicks(canvas, sun, referenceTime, currentColor)
-            val sunPos = sun.getPositionMagnetic(referenceTime)
+            drawBodyPath(canvas, sun, time, 3f, currentColor)
+            drawHourTicks(canvas, sun, time, currentColor)
+            val sunPos = sun.getPositionMagnetic(time)
             project(sunPos.azimuth, sunPos.altitude)?.let {
                 val paint = Paint().apply {
                     color = currentColor
@@ -520,9 +524,9 @@ class OverlayView @JvmOverloads constructor(
         if (pathEnabled["moon_current"] == true) {
             bodyPositionMoon?.let { moon ->
                 val moonColor = pathColors["moon_current"] ?: Color.WHITE
-                drawBodyPath(canvas, moon, referenceTime, 3f, moonColor)
-                drawHourTicks(canvas, moon, referenceTime, moonColor)
-                val moonPos = moon.getPositionMagnetic(referenceTime)
+                drawBodyPath(canvas, moon, time, 3f, moonColor)
+                drawHourTicks(canvas, moon, time, moonColor)
+                val moonPos = moon.getPositionMagnetic(time)
                 project(moonPos.azimuth, moonPos.altitude)?.let {
                     val paint = Paint().apply {
                         color = moonColor
