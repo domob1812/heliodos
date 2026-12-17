@@ -13,7 +13,9 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import android.content.Intent
+import android.content.SharedPreferences
 import android.view.LayoutInflater
+import android.view.View
 import android.widget.TextView
 import android.net.Uri
 import androidx.appcompat.app.AppCompatActivity
@@ -21,9 +23,11 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
 
-class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener {
+class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener,
+    SharedPreferences.OnSharedPreferenceChangeListener {
     private lateinit var cameraFeedView: CameraFeedView
     private lateinit var overlayView: OverlayView
+    private lateinit var timeControlBar: TimeControlBar
     private lateinit var sensorManager: SensorManager
     private lateinit var locationManager: LocationManager
     private var rotationSensor: Sensor? = null
@@ -41,6 +45,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
         cameraFeedView = findViewById(R.id.cameraFeedView)
         overlayView = findViewById(R.id.overlayView)
         overlayView.cameraFeedView = cameraFeedView
+
+        timeControlBar = findViewById(R.id.timeControlBar)
+        timeControlBar.onTimeSelectionChanged = {
+            applyTimeToOverlay()
+        }
 
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
         rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
@@ -162,14 +171,34 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
     }
 
     private fun updateOverlay(latitude: Double, longitude: Double, altitude: Double) {
+        val time = resolveDisplayedTime()
+        overlayView.setPositionAndTime(latitude, longitude, altitude, time)
+    }
+
+    private fun resolveDisplayedTime(): Long {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-        val useCurrentTime = prefs.getBoolean("use_current_time", true)
-        val time = if (useCurrentTime) {
+        return if (prefs.getBoolean("use_current_time", true)) {
             System.currentTimeMillis()
         } else {
             prefs.getLong("manual_timestamp", System.currentTimeMillis())
         }
-        overlayView.setPositionAndTime(latitude, longitude, altitude, time)
+    }
+
+    private fun applyTimeToOverlay() {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        if (prefs.getBoolean("use_current_time", true)) {
+            // Live mode: onDraw tracks System.currentTimeMillis() itself.
+            overlayView.setLiveTime(true)
+        } else {
+            // Manual mode: setTime() also clears the live flag and pins the time.
+            overlayView.setTime(prefs.getLong("manual_timestamp", System.currentTimeMillis()))
+        }
+    }
+
+    private fun updateTimeControlBarVisibility() {
+        val showTimeControls = PreferenceManager.getDefaultSharedPreferences(this)
+            .getBoolean("show_time_controls", true)
+        timeControlBar.visibility = if (showTimeControls) View.VISIBLE else View.GONE
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
@@ -204,13 +233,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
         }
     }
 
-    override fun onPause() {
-        super.onPause()
-        sensorManager.unregisterListener(this)
-        locationManager.removeUpdates(this)
-        cameraFeedView.closeCamera()
-    }
-
     override fun onResume() {
         super.onResume()
         rotationSensor?.let {
@@ -218,7 +240,26 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
         }
         
         overlayView.reloadPreferences()
+        updateTimeControlBarVisibility()
+        PreferenceManager.getDefaultSharedPreferences(this)
+            .registerOnSharedPreferenceChangeListener(this)
         checkAndRequestPermissions()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensorManager.unregisterListener(this)
+        locationManager.removeUpdates(this)
+        cameraFeedView.closeCamera()
+        PreferenceManager.getDefaultSharedPreferences(this)
+            .unregisterOnSharedPreferenceChangeListener(this)
+    }
+
+    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences, key: String?) {
+        when (key) {
+            "show_time_controls" -> updateTimeControlBarVisibility()
+            "use_current_time" -> applyTimeToOverlay()
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -235,6 +276,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
     override fun onLocationChanged(location: Location) {
         updateOverlay(location.latitude, location.longitude, location.altitude)
     }
+
 
     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
     override fun onProviderEnabled(provider: String) {}

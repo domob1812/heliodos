@@ -19,6 +19,14 @@
     <string name="pref_use_current_time">Use current time</string>
     <string name="pref_manual_date">Date</string>
     <string name="pref_manual_time">Time</string>
+    <string name="pref_show_time_controls">Show time selection UI</string>
+
+    <string name="time_display_format" translatable="false">uuuu-MM-dd HH:mm</string>
+    <string name="time_control_minus_week">-w</string>
+    <string name="time_control_minus_day">-d</string>
+    <string name="time_control_plus_day">+d</string>
+    <string name="time_control_plus_week">+w</string>
+    <string name="time_control_slider_description">Time of day</string>
 
     <string name="pref_category_paths">Path configuration</string>
     <string name="pref_show_solstice_high">Sun highest</string>
