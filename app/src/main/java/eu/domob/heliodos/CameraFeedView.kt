@@ -1,12 +1,14 @@
 package eu.domob.heliodos
 
 import android.content.Context
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.*
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.util.AttributeSet
 import android.util.Log
+import android.util.Size
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -42,6 +44,8 @@ class CameraFeedView @JvmOverloads constructor(
 
     var projection: CameraProjection? = null
         private set
+
+    private var currentPreviewSize: Size? = null
 
     private var cumulativeScale: Float = 1f
     private var switchedDuringGesture: Boolean = false
@@ -167,6 +171,7 @@ class CameraFeedView @JvmOverloads constructor(
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        currentPreviewSize?.let { applyCenterCrop(it) }
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -412,6 +417,8 @@ class CameraFeedView @JvmOverloads constructor(
 
         val texture = surfaceTexture ?: return
         texture.setDefaultBufferSize(previewSize.width, previewSize.height)
+        currentPreviewSize = previewSize
+        applyCenterCrop(previewSize)
         val surface = Surface(texture)
 
         try {
@@ -454,11 +461,32 @@ class CameraFeedView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * TextureView stretches the camera image to the size of the view.  Undo that and crop around the
+     * centre instead, which is what [CameraProjection] assumes.
+     */
+    private fun applyCenterCrop(previewSize: Size) {
+        if (width == 0 || height == 0) return
+        val orientation = projection?.sensorOrientation ?: 90
+        val isRotated = orientation == 90 || orientation == 270
+        val imageAspect = if (isRotated) {
+            previewSize.height.toFloat() / previewSize.width
+        } else {
+            previewSize.width.toFloat() / previewSize.height
+        }
+        val viewAspect = width.toFloat() / height
+
+        val scaleX = maxOf(1f, imageAspect / viewAspect)
+        val scaleY = maxOf(1f, viewAspect / imageAspect)
+        setTransform(Matrix().apply { setScale(scaleX, scaleY, width / 2f, height / 2f) })
+    }
+
     fun closeCamera() {
         captureSession?.close()
         captureSession = null
         cameraDevice?.close()
         cameraDevice = null
         projection = null
+        currentPreviewSize = null
     }
 }
