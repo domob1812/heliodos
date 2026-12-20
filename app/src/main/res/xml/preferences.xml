@@ -40,6 +40,11 @@
         <androidx.preference.Preference
             android:key="manual_time"
             android:title="@string/pref_manual_time" />
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="show_time_controls"
+            android:title="@string/pref_show_time_controls" />
     </androidx.preference.PreferenceCategory>
 
     <androidx.preference.PreferenceCategory android:title="@string/pref_category_paths">

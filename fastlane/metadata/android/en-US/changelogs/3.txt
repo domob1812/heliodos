@@ -1,3 +1,7 @@
+- Time selection UI at the bottom of the view (shown by default, can be
+  toggled off in the settings): shows the date and time the overlay
+  corresponds to, with a slider for the time of day and buttons to jump
+  back or forward a day or week, and a toggle for live (current) time
 - Optional crosshair at the view centre showing the azimuth (true or magnetic
   north) and altitude it points at (disabled by default in the settings)
 - Swipe across the view to calibrate the azimuth and align the overlay with
