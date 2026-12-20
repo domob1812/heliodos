@@ -7,6 +7,7 @@ import android.hardware.camera2.*
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.util.AttributeSet
+import android.util.Size
 import android.util.Log
 import android.util.Size
 import android.view.GestureDetector
@@ -411,8 +412,31 @@ class CameraFeedView @JvmOverloads constructor(
         val map = manager.getCameraCharacteristics(entry.cameraId)
             .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
 
-        val previewSize = map.getOutputSizes(SurfaceTexture::class.java)
-            .maxByOrNull { it.width * it.height } ?: return
+        val supportedSizes = map.getOutputSizes(SurfaceTexture::class.java) ?: return
+        startPreview(entry, previewSizeCandidates(supportedSizes))
+    }
+
+    /**
+     * The supported preview stream sizes to try in order: the smallest one that covers the view
+     * first (or the largest supported size if none covers it), then stepping down to smaller
+     * sizes, which we fall back to if a session configuration fails.
+     */
+    private fun previewSizeCandidates(supportedSizes: Array<Size>): List<Size> {
+        val viewArea = width.toLong() * height
+        val descending = supportedSizes
+            .sortedByDescending { it.width.toLong() * it.height }
+        // In the descending list, the last index with an area covering the view is the *smallest*
+        // such size; everything after it is already smaller.
+        val firstCovering = descending.indexOfLast { it.width.toLong() * it.height >= viewArea }
+        return if (firstCovering >= 0) {
+            descending.subList(firstCovering, descending.size)
+        } else {
+            descending
+        }
+    }
+
+    private fun startPreview(entry: CameraEntry, sizes: List<Size>) {
+        val previewSize = sizes.firstOrNull() ?: return
         Log.d(TAG, "Preview size for camera ${entry.cameraId}: ${previewSize.width}x${previewSize.height}")
 
         val texture = surfaceTexture ?: return
@@ -452,6 +476,16 @@ class CameraFeedView @JvmOverloads constructor(
 
                         override fun onConfigureFailed(session: CameraCaptureSession) {
                             Log.e(TAG, "Failed to configure camera session")
+                            if (sizes.size > 1) {
+                                // Try a smaller stream size.
+                                startPreview(entry, sizes.drop(1))
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Failed to configure the camera preview",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         }
                     }
                 )
