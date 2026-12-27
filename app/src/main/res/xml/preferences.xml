@@ -82,6 +82,13 @@
             android:title="@string/pref_show_moon_current"
             app:colorKey="color_moon_current"
             app:defaultColor="#FFFFFFFF" />
+
+        <eu.domob.heliodos.ColorSwitchPreference
+            android:defaultValue="true"
+            android:key="show_horizon"
+            android:title="@string/pref_show_horizon"
+            app:colorKey="color_horizon"
+            app:defaultColor="#FF000000" />
     </androidx.preference.PreferenceCategory>
 
     <androidx.preference.PreferenceCategory android:title="@string/pref_category_crosshair">
@@ -93,7 +100,6 @@
 
         <androidx.preference.SwitchPreferenceCompat
             android:defaultValue="false"
-            android:dependency="show_crosshair"
             android:key="crosshair_magnetic"
             android:summaryOff="@string/pref_crosshair_magnetic_summary_off"
             android:summaryOn="@string/pref_crosshair_magnetic_summary_on"

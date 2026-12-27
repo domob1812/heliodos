@@ -1,3 +1,6 @@
+- A horizon line (altitude 0°) is now drawn over the camera feed, shown by
+  default; it can be toggled on or off and recoloured in the settings like
+  the other paths
 - Time selection UI at the bottom of the view (shown by default, can be
   toggled off in the settings): shows the date and time the overlay
   corresponds to, with a slider for the time of day and buttons to jump

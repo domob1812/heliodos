@@ -6,7 +6,7 @@ This is particularly useful for planning in gardening or real estate, helping yo
 
 ## Features
 
-*   **AR Sun and Moon Trajectories**: View the sun's path for the solstices, the equinox, and the current moment, as well as the moon's current trajectory, overlaid on the live camera image. Hour ticks with time labels show the time of day along the current paths.
+*   **AR Sun and Moon Trajectories**: View the sun's path for the solstices, the equinox, and the current moment, as well as the moon's current trajectory, overlaid on the live camera image. Hour ticks with time labels show the time of day along the current paths. A horizon line (altitude 0°) is drawn as well.
 *   **Flexible Location**: Uses your GPS location automatically, or lets you set any place on Earth manually.
 *   **Custom Time**: Simulate the sun's position at any time of day, not just right now. A built-in time selection bar lets you scrub the time of day with a slider, jump back or forward a day or week, and toggle back to live time.
 *   **Camera Selection**: Pinch to zoom to cycle through available back cameras (wide-angle, normal, telephoto).

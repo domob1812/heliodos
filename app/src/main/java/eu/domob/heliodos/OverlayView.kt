@@ -16,9 +16,12 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val PATH_POINTS = 50
-private const val HOUR_TICK_LENGTH = 30f
+private const val HORIZON_POINTS = 128
+private const val TICK_LENGTH = 30f
+private const val TICK_LABEL_GAP = 6f
 private const val HOUR_TICK_TANGENT_DELTA_MS = 30_000L
-private const val HOUR_TICK_LABEL_GAP = 6f
+private const val HORIZON_TICK_STEP_DEGREES = 15
+private const val HORIZON_TICK_ALTITUDE_DELTA_DEGREES = 1.0
 private const val CROSSHAIR_INNER_GAP_DP = 4f
 private const val CROSSHAIR_OUTER_RADIUS_DP = 14f
 private const val CROSSHAIR_OUTLINE_STROKE_DP = 2.6f
@@ -54,6 +57,33 @@ private fun normalizeAzimuthDegrees(degrees: Double): Double {
 
 private fun normalizeZeroDegrees(degrees: Double): Double {
     return if (abs(degrees) < 0.05) 0.0 else degrees
+}
+
+/** WCAG relative luminance of a colour (its alpha is ignored). */
+private fun relativeLuminance(color: Int): Double {
+    fun linearize(channel: Int): Double {
+        val c = channel / 255.0
+        return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linearize(Color.red(color)) +
+        0.7152 * linearize(Color.green(color)) +
+        0.0722 * linearize(Color.blue(color))
+}
+
+/**
+ * 50%-opaque chip background for tick labels: black or white, whichever has
+ * the higher contrast ratio against [textColor]. The text colour itself is
+ * left unchanged.
+ */
+private fun tickLabelChipColor(textColor: Int): Int {
+    val luminance = relativeLuminance(textColor)
+    val contrastWithBlack = (luminance + 0.05) / 0.05
+    val contrastWithWhite = 1.05 / (luminance + 0.05)
+    return if (contrastWithBlack >= contrastWithWhite) {
+        Color.argb(128, 0, 0, 0)
+    } else {
+        Color.argb(128, 255, 255, 255)
+    }
 }
 
 class OverlayView @JvmOverloads constructor(
@@ -97,6 +127,10 @@ class OverlayView @JvmOverloads constructor(
 
     private val paintBackground = Paint().apply {
         color = Color.parseColor("#80000000")
+        style = Paint.Style.FILL
+    }
+
+    private val paintLabelBackground = Paint().apply {
         style = Paint.Style.FILL
     }
 
@@ -174,10 +208,82 @@ class OverlayView @JvmOverloads constructor(
         }
     }
 
-    private fun drawHourTicks(canvas: Canvas, bp: BodyPosition, time: Long, color: Int) {
-        val ticks = bp.getFullHourTimestamps(time)
-        if (ticks.isEmpty()) return
+    /** Draws the horizon (altitude 0) as a full circle in azimuth. */
+    private fun drawHorizon(canvas: Canvas, thickness: Float, color: Int) {
+        val paint = Paint().apply {
+            this.color = color
+            this.strokeWidth = thickness
+            style = Paint.Style.STROKE
+            isAntiAlias = true
+        }
 
+        val points = Array(HORIZON_POINTS) { i ->
+            project(2.0 * Math.PI * i / HORIZON_POINTS, 0.0)
+        }
+
+        for (i in points.indices) {
+            val p1 = points[i]
+            val p2 = points[(i + 1) % points.size]
+            if (p1 != null && p2 != null) {
+                canvas.drawLine(p1.first, p1.second, p2.first, p2.second, paint)
+            }
+        }
+    }
+
+    /**
+     * Draws a tick at every [HORIZON_TICK_STEP_DEGREES] of azimuth on the horizon.
+     *
+     * The labels use the same coordinate frame as the crosshair: magnetic
+     * azimuth when "use magnetic north" is enabled, true azimuth otherwise.
+     * [project] takes a magnetic-frame azimuth (as in the crosshair, the
+     * magnetic reading is the centre azimuth plus the sensor offset), so a
+     * true-azimuth label must be shifted back by the magnetic declination
+     * before projecting. The tick extends only below the horizon line and its
+     * label is placed further below, with the text facing towards the zenith.
+     */
+    private fun drawHorizonTicks(canvas: Canvas, color: Int) {
+        // No declination correction in the magnetic frame; without a
+        // declination we cannot place true-azimuth ticks, as in the crosshair.
+        val declination = if (crosshairMagnetic) 0.0 else magneticDeclinationRad ?: return
+        val delta = Math.toRadians(HORIZON_TICK_ALTITUDE_DELTA_DEGREES)
+
+        for (degrees in 0 until 360 step HORIZON_TICK_STEP_DEGREES) {
+            val azimuth = Math.toRadians(degrees.toDouble()) - declination
+            val centerPt = project(azimuth, 0.0) ?: continue
+            val abovePt = project(azimuth, delta) ?: continue
+            val belowPt = project(azimuth, -delta) ?: continue
+
+            // Direction from below to above the horizon: towards the zenith.
+            val dx = abovePt.first - belowPt.first
+            val dy = abovePt.second - belowPt.second
+            val len = sqrt(dx * dx + dy * dy)
+            if (len < 0.001f) continue
+
+            // Label (and tick) go below the horizon line, i.e. opposite to the zenith.
+            drawTick(
+                canvas, centerPt, Pair(-dx / len, -dy / len),
+                tickFrom = 0f, tickTo = TICK_LENGTH,
+                labelText = "${degrees}°", color = color
+            )
+        }
+    }
+
+    /**
+     * Draws a single tick at [center], extending from [tickFrom] to [tickTo]
+     * along the unit [labelDirection] (negative offsets lie on the opposite
+     * side of the centre), with a label placed beyond [tickTo] on the same
+     * side. The label text is rotated so that its top points opposite to
+     * [labelDirection], i.e. back towards the centre.
+     */
+    private fun drawTick(
+        canvas: Canvas,
+        center: Pair<Float, Float>,
+        labelDirection: Pair<Float, Float>,
+        tickFrom: Float,
+        tickTo: Float,
+        labelText: String,
+        color: Int
+    ) {
         val paintTick = Paint().apply {
             this.color = color
             strokeWidth = 3f
@@ -186,14 +292,53 @@ class OverlayView @JvmOverloads constructor(
         }
 
         paintLabel.color = color
+        paintLabelBackground.color = tickLabelChipColor(color)
 
-        val halfLen = HOUR_TICK_LENGTH / 2f
         val fontMetrics = paintLabel.fontMetrics
         val textHeight = fontMetrics.bottom - fontMetrics.top
         val textOffsetY = textHeight / 2 - fontMetrics.bottom
         val padding = 4f
         val boxHalfHeight = textHeight / 2 + padding
-        val labelOffset = halfLen + boxHalfHeight + HOUR_TICK_LABEL_GAP
+        val labelOffset = tickTo + boxHalfHeight + TICK_LABEL_GAP
+
+        canvas.drawLine(
+            center.first + labelDirection.first * tickFrom,
+            center.second + labelDirection.second * tickFrom,
+            center.first + labelDirection.first * tickTo,
+            center.second + labelDirection.second * tickTo,
+            paintTick
+        )
+
+        val labelX = center.first + labelDirection.first * labelOffset
+        val labelY = center.second + labelDirection.second * labelOffset
+        val textWidth = paintLabel.measureText(labelText)
+
+        canvas.save()
+        canvas.translate(labelX, labelY)
+        // Rotate so the text's top (-y) points opposite to labelDirection.
+        canvas.rotate(
+            Math.toDegrees(
+                Math.atan2(-labelDirection.first.toDouble(), labelDirection.second.toDouble())
+            ).toFloat()
+        )
+
+        canvas.drawRect(
+            -textWidth / 2 - padding,
+            -boxHalfHeight,
+            textWidth / 2 + padding,
+            boxHalfHeight,
+            paintLabelBackground
+        )
+        canvas.drawText(labelText, 0f, textOffsetY, paintLabel)
+
+        canvas.restore()
+    }
+
+    private fun drawHourTicks(canvas: Canvas, bp: BodyPosition, time: Long, color: Int) {
+        val ticks = bp.getFullHourTimestamps(time)
+        if (ticks.isEmpty()) return
+
+        val halfLen = TICK_LENGTH / 2f
 
         for (tick in ticks) {
             val center = bp.getPositionMagnetic(tick.millis)
@@ -210,36 +355,13 @@ class OverlayView @JvmOverloads constructor(
             val len = sqrt(dx * dx + dy * dy)
             if (len < 0.001f) continue
 
-            val nx = -dy / len
-            val ny = dx / len
-
-            val x1 = centerPt.first - nx * halfLen
-            val y1 = centerPt.second - ny * halfLen
-            val x2 = centerPt.first + nx * halfLen
-            val y2 = centerPt.second + ny * halfLen
-
-            canvas.drawLine(x1, y1, x2, y2, paintTick)
-
-            val labelX = centerPt.first + nx * labelOffset
-            val labelY = centerPt.second + ny * labelOffset
-
-            val labelText = "${tick.localHour}h"
-            val textWidth = paintLabel.measureText(labelText)
-
-            canvas.save()
-            canvas.translate(labelX, labelY)
-            canvas.rotate(-Math.toDegrees(Math.atan2(nx.toDouble(), ny.toDouble())).toFloat())
-
-            canvas.drawRect(
-                -textWidth / 2 - padding,
-                -boxHalfHeight,
-                textWidth / 2 + padding,
-                boxHalfHeight,
-                paintBackground
+            // Normal to the path at this tick; the tick straddles the path and
+            // the label sits on this side, facing back towards the path.
+            drawTick(
+                canvas, centerPt, Pair(-dy / len, dx / len),
+                tickFrom = -halfLen, tickTo = halfLen,
+                labelText = "${tick.localHour}h", color = color
             )
-            canvas.drawText(labelText, 0f, textOffsetY, paintLabel)
-
-            canvas.restore()
         }
     }
 
@@ -359,11 +481,13 @@ class OverlayView @JvmOverloads constructor(
         pathEnabled["equinox"] = prefs.getBoolean("show_equinox", true)
         pathEnabled["sun_current"] = prefs.getBoolean("show_sun_current", true)
         pathEnabled["moon_current"] = prefs.getBoolean("show_moon_current", false)
+        pathEnabled["horizon"] = prefs.getBoolean("show_horizon", true)
         pathColors["solstice_high"] = prefs.getInt("color_solstice_high", Color.BLUE)
         pathColors["solstice_low"] = prefs.getInt("color_solstice_low", Color.RED)
         pathColors["equinox"] = prefs.getInt("color_equinox", Color.GREEN)
         pathColors["sun_current"] = prefs.getInt("color_sun_current", Color.YELLOW)
         pathColors["moon_current"] = prefs.getInt("color_moon_current", Color.WHITE)
+        pathColors["horizon"] = prefs.getInt("color_horizon", Color.BLACK)
         showCrosshair = prefs.getBoolean("show_crosshair", false)
         crosshairMagnetic = prefs.getBoolean("crosshair_magnetic", false)
         liveTimeEnabled = prefs.getBoolean("use_current_time", true)
@@ -561,6 +685,12 @@ class OverlayView @JvmOverloads constructor(
                     canvas.drawCircle(it.first, it.second, 50f, paint)
                 }
             }
+        }
+
+        if (pathEnabled["horizon"] == true) {
+            val horizonColor = pathColors["horizon"] ?: Color.BLACK
+            drawHorizon(canvas, 10f, horizonColor)
+            drawHorizonTicks(canvas, horizonColor)
         }
 
         if (showCrosshair) {

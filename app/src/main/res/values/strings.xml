@@ -34,6 +34,7 @@
     <string name="pref_show_equinox">Sun equinox</string>
     <string name="pref_show_sun_current">Sun current</string>
     <string name="pref_show_moon_current">Moon current</string>
+    <string name="pref_show_horizon">Horizon</string>
 
     <string name="pref_category_crosshair">Crosshair</string>
     <string name="pref_show_crosshair">Show crosshair</string>
