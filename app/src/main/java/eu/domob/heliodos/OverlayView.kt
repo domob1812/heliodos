@@ -49,6 +49,89 @@ private fun viewCenterDirection(R: FloatArray): BodyPosition.AzimuthAltitude {
     return BodyPosition.AzimuthAltitude(azimuth, altitude)
 }
 
+/** Unit vector for a (magnetic) azimuth/altitude, in the world frame used by [project]. */
+private fun azimuthAltitudeToVector(pos: BodyPosition.AzimuthAltitude): DoubleArray =
+    doubleArrayOf(
+        sin(pos.azimuth) * cos(pos.altitude),
+        cos(pos.azimuth) * cos(pos.altitude),
+        sin(pos.altitude)
+    )
+
+private fun vectorToAzimuthAltitude(v: DoubleArray): BodyPosition.AzimuthAltitude {
+    var azimuth = atan2(v[0], v[1])
+    if (azimuth < 0.0) azimuth += 2.0 * Math.PI
+    return BodyPosition.AzimuthAltitude(azimuth, asin(v[2].coerceIn(-1.0, 1.0)))
+}
+
+/** Row-major 3x3 matrix product [a] * [b]. */
+private fun multiplyMatrices(a: FloatArray, b: FloatArray): FloatArray {
+    val result = FloatArray(9)
+    for (row in 0 until 3) {
+        for (col in 0 until 3) {
+            result[row * 3 + col] = a[row * 3] * b[col] + a[row * 3 + 1] * b[3 + col] +
+                a[row * 3 + 2] * b[6 + col]
+        }
+    }
+    return result
+}
+
+/** Applies [m] (or its transpose, i.e. its inverse for a rotation) to [v]. */
+private fun applyMatrix(m: FloatArray, v: DoubleArray, transpose: Boolean = false): DoubleArray {
+    return DoubleArray(3) { row ->
+        var sum = 0.0
+        for (col in 0 until 3) {
+            sum += (if (transpose) m[col * 3 + row] else m[row * 3 + col]).toDouble() * v[col]
+        }
+        sum
+    }
+}
+
+/**
+ * The smallest rotation taking unit vector [from] to unit vector [to]
+ * (Rodrigues' formula; identity when they coincide).
+ */
+private fun rotationFromTo(from: DoubleArray, to: DoubleArray): FloatArray {
+    val cross = doubleArrayOf(
+        from[1] * to[2] - from[2] * to[1],
+        from[2] * to[0] - from[0] * to[2],
+        from[0] * to[1] - from[1] * to[0]
+    )
+    val dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2]
+    val sinAngle = sqrt(cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2])
+    if (sinAngle < 1e-12) {
+        return if (dot > 0.0) {
+            floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        } else {
+            // Opposite directions: any axis perpendicular to [from] will do.
+            val seed = if (abs(from[0]) < 0.9) doubleArrayOf(1.0, 0.0, 0.0)
+                       else doubleArrayOf(0.0, 1.0, 0.0)
+            val axis = doubleArrayOf(
+                from[1] * seed[2] - from[2] * seed[1],
+                from[2] * seed[0] - from[0] * seed[2],
+                from[0] * seed[1] - from[1] * seed[0]
+            )
+            val len = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2])
+            return rotationFromAxisAngle(
+                doubleArrayOf(axis[0] / len, axis[1] / len, axis[2] / len), Math.PI)
+        }
+    }
+    val angle = atan2(sinAngle, dot)
+    return rotationFromAxisAngle(
+        doubleArrayOf(cross[0] / sinAngle, cross[1] / sinAngle, cross[2] / sinAngle), angle)
+}
+
+private fun rotationFromAxisAngle(axis: DoubleArray, angle: Double): FloatArray {
+    val c = cos(angle)
+    val s = sin(angle)
+    val t = 1.0 - c
+    val (x, y, z) = axis
+    return floatArrayOf(
+        (c + x * x * t).toFloat(), (x * y * t - z * s).toFloat(), (x * z * t + y * s).toFloat(),
+        (y * x * t + z * s).toFloat(), (c + y * y * t).toFloat(), (y * z * t - x * s).toFloat(),
+        (z * x * t - y * s).toFloat(), (z * y * t + x * s).toFloat(), (c + z * z * t).toFloat()
+    )
+}
+
 private fun normalizeAzimuthDegrees(degrees: Double): Double {
     val wrapped = ((degrees % 360.0) + 360.0) % 360.0
     val roundedTenths = Math.round(wrapped * 10.0) % 3600L
@@ -100,12 +183,20 @@ class OverlayView @JvmOverloads constructor(
     private var observerLatitude: Double = 0.0
     private var magneticDeclinationRad: Double? = null
 
-    private var sensorAzimuthOffsetRad = 0.0
-    private var draggingAzimuth = false
+    /**
+     * Sensor correction as a rotation of the world direction, applied by
+     * [project] before converting to device coordinates (and inverted for
+     * the crosshair). A rotation -- rather than independent azimuth/altitude
+     * shifts -- keeps the horizon a great circle, so its projection stays a
+     * straight line, and a physical tilt of the device exactly undoes a
+     * matching swipe. Identity when uncorrected.
+     */
+    private var sensorCorrection = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+    private var dragging = false
     private var dragStartX = 0f
     private var dragStartY = 0f
-    private var dragStartAzimuthRad: Double? = null
-    private var dragStartOffsetRad = 0.0
+    private var dragStartDirection: BodyPosition.AzimuthAltitude? = null
+    private var dragStartCorrection: FloatArray? = null
 
     private var prefsLoaded = false
     private val pathEnabled = mutableMapOf<String, Boolean>()
@@ -235,8 +326,8 @@ class OverlayView @JvmOverloads constructor(
      *
      * The labels use the same coordinate frame as the crosshair: magnetic
      * azimuth when "use magnetic north" is enabled, true azimuth otherwise.
-     * [project] takes a magnetic-frame azimuth (as in the crosshair, the
-     * magnetic reading is the centre azimuth plus the sensor offset), so a
+     * [project] takes a magnetic-frame azimuth (as in the crosshair, whose
+     * centre direction is corrected by the sensor rotation), so a
      * true-azimuth label must be shifted back by the magnetic declination
      * before projecting. The tick extends only below the horizon line and its
      * label is placed further below, with the text facing towards the zenith.
@@ -370,7 +461,11 @@ class OverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun rawAzimuthAt(x: Float, y: Float): Double? {
+    /**
+     * The uncorrected (azimuth, altitude) of the world direction through
+     * view position (x, y), as reported by the rotation sensor.
+     */
+    private fun rawDirectionAt(x: Float, y: Float): BodyPosition.AzimuthAltitude? {
         val projection = cameraFeedView?.projection ?: return null
         val R = rotationMatrix ?: return null
 
@@ -383,6 +478,7 @@ class OverlayView @JvmOverloads constructor(
 
         val worldX = R[0] * deviceX + R[1] * deviceY + R[2] * deviceZ
         val worldY = R[3] * deviceX + R[4] * deviceY + R[5] * deviceZ
+        val worldZ = R[6] * deviceX + R[7] * deviceY + R[8] * deviceZ
 
         if (worldX == 0f && worldY == 0f) {
             return null
@@ -392,48 +488,56 @@ class OverlayView @JvmOverloads constructor(
         if (azimuth < 0.0) {
             azimuth += 2.0 * Math.PI
         }
-        return azimuth
+        val altitude = asin(worldZ.toDouble().coerceIn(-1.0, 1.0))
+        return BodyPosition.AzimuthAltitude(azimuth, altitude)
     }
 
-    fun beginAzimuthDrag(x: Float, y: Float) {
-        draggingAzimuth = true
+    fun beginDrag(x: Float, y: Float) {
+        dragging = true
         dragStartX = x
         dragStartY = y
-        dragStartOffsetRad = sensorAzimuthOffsetRad
-        dragStartAzimuthRad = rawAzimuthAt(x, y)
+        dragStartCorrection = sensorCorrection.copyOf()
+        dragStartDirection = rawDirectionAt(x, y)
     }
 
-    fun updateAzimuthDrag(x: Float, y: Float) {
-        if (!draggingAzimuth) return
+    fun updateDrag(x: Float, y: Float) {
+        if (!dragging) return
 
-        val startAzimuth = dragStartAzimuthRad
-            ?: rawAzimuthAt(dragStartX, dragStartY)?.also { dragStartAzimuthRad = it }
+        val start = dragStartDirection
+            ?: rawDirectionAt(dragStartX, dragStartY)?.also { dragStartDirection = it }
             ?: return
-        val currentAzimuth = rawAzimuthAt(x, y) ?: return
+        val current = rawDirectionAt(x, y) ?: return
 
-        val delta = Math.IEEEremainder(startAzimuth - currentAzimuth, 2.0 * Math.PI)
-        sensorAzimuthOffsetRad = Math.IEEEremainder(
-            dragStartOffsetRad + delta,
-            2.0 * Math.PI
-        )
+        // Compose the correction at drag start with the smallest rotation
+        // taking the start direction to the current one, so the overlay
+        // follows the finger onto the real body in both azimuth and
+        // altitude. (The start direction is the drag-start correction
+        // applied to the body, the current one the sensor's reading of the
+        // body, so this rotation is exactly the correction that places the
+        // body at the finger.)
+        val increment = rotationFromTo(
+            azimuthAltitudeToVector(start), azimuthAltitudeToVector(current))
+        sensorCorrection = multiplyMatrices(increment, dragStartCorrection ?: sensorCorrection)
         invalidate()
     }
 
-    fun endAzimuthDrag(x: Float, y: Float) {
-        updateAzimuthDrag(x, y)
-        draggingAzimuth = false
-        dragStartAzimuthRad = null
+    fun endDrag(x: Float, y: Float) {
+        updateDrag(x, y)
+        dragging = false
+        dragStartDirection = null
+        dragStartCorrection = null
     }
 
-    fun resetAzimuthOffset() {
-        if (sensorAzimuthOffsetRad != 0.0) {
-            sensorAzimuthOffsetRad = 0.0
+    fun resetSensorOffset() {
+        if (hasSensorOffset()) {
+            sensorCorrection = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
             invalidate()
         }
     }
 
-    fun hasAzimuthOffset(): Boolean {
-        return abs(sensorAzimuthOffsetRad) > 1e-9
+    fun hasSensorOffset(): Boolean {
+        val identity = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        return sensorCorrection.indices.any { abs(sensorCorrection[it] - identity[it]) > 1e-6 }
     }
 
     /** Sets the time to display without re-resolving location (used by the time control bar). */
@@ -494,11 +598,10 @@ class OverlayView @JvmOverloads constructor(
     }
 
     private fun project(azimuth: Double, altitude: Double): Pair<Float, Float>? {
-        val correctedAzimuth = azimuth - sensorAzimuthOffsetRad
-        val r = cos(altitude)
-        val worldX = (sin(correctedAzimuth) * r).toFloat()
-        val worldY = (cos(correctedAzimuth) * r).toFloat()
-        val worldZ = sin(altitude).toFloat()
+        val (worldX, worldY, worldZ) = applyMatrix(
+            sensorCorrection,
+            azimuthAltitudeToVector(BodyPosition.AzimuthAltitude(azimuth, altitude))
+        ).let { Triple(it[0].toFloat(), it[1].toFloat(), it[2].toFloat()) }
 
         val camProjection = cameraFeedView?.projection ?: return null
         val R = rotationMatrix ?: return null
@@ -540,17 +643,24 @@ class OverlayView @JvmOverloads constructor(
         drawCrosshairArms(canvas, cx, cy, innerGap, outerRadius, paintCrosshair)
 
         val matrix = rotationMatrix ?: return
-        val centerPos = viewCenterDirection(matrix)
+        // Undo the sensor correction (transpose = inverse for a rotation).
+        val corrected = vectorToAzimuthAltitude(
+            applyMatrix(
+                sensorCorrection,
+                azimuthAltitudeToVector(viewCenterDirection(matrix)),
+                transpose = true
+            )
+        )
 
         val azRad = if (crosshairMagnetic) {
-            centerPos.azimuth + sensorAzimuthOffsetRad
+            corrected.azimuth
         } else {
             val declination = magneticDeclinationRad ?: return
-            centerPos.azimuth + declination + sensorAzimuthOffsetRad
+            corrected.azimuth + declination
         }
 
         val azDeg = normalizeAzimuthDegrees(Math.toDegrees(azRad))
-        val altDeg = normalizeZeroDegrees(Math.toDegrees(centerPos.altitude))
+        val altDeg = normalizeZeroDegrees(Math.toDegrees(corrected.altitude))
 
         val azText = context.getString(
             if (crosshairMagnetic) R.string.crosshair_azimuth_magnetic else R.string.crosshair_azimuth_true,
