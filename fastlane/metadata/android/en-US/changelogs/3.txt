@@ -7,6 +7,6 @@
   back or forward a day or week, and a toggle for live (current) time
 - Optional crosshair at the view centre showing the azimuth (true or magnetic
   north) and altitude it points at (disabled by default in the settings)
-- Swipe across the view to calibrate the azimuth and align the overlay with
-  the real sun or moon; the correction lasts for the current session, and a
-  double tap resets it
+- Swipe across the view to calibrate the azimuth and altitude and align
+  the overlay with the real sun or moon; the correction lasts for the
+  current session, and a double tap resets it

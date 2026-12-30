@@ -31,7 +31,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener,
     private lateinit var sensorManager: SensorManager
     private lateinit var locationManager: LocationManager
     private var rotationSensor: Sensor? = null
-    private var azimuthOffsetWasZeroAtDragStart = true
+    private var sensorOffsetWasZeroAtDragStart = true
 
     companion object {
         private const val PERMISSION_REQUEST_CODE = 1
@@ -59,21 +59,21 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener,
             showAboutDialog()
         }
         cameraFeedView.onDoubleTap = {
-            overlayView.resetAzimuthOffset()
+            overlayView.resetSensorOffset()
         }
-        cameraFeedView.onAzimuthDragStart = { x, y ->
-            azimuthOffsetWasZeroAtDragStart = !overlayView.hasAzimuthOffset()
-            overlayView.beginAzimuthDrag(x, y)
+        cameraFeedView.onDragStart = { x, y ->
+            sensorOffsetWasZeroAtDragStart = !overlayView.hasSensorOffset()
+            overlayView.beginDrag(x, y)
         }
-        cameraFeedView.onAzimuthDrag = { x, y ->
-            overlayView.updateAzimuthDrag(x, y)
+        cameraFeedView.onDrag = { x, y ->
+            overlayView.updateDrag(x, y)
         }
-        cameraFeedView.onAzimuthDragEnd = { x, y ->
-            overlayView.endAzimuthDrag(x, y)
-            if (azimuthOffsetWasZeroAtDragStart && overlayView.hasAzimuthOffset()) {
+        cameraFeedView.onDragEnd = { x, y ->
+            overlayView.endDrag(x, y)
+            if (sensorOffsetWasZeroAtDragStart && overlayView.hasSensorOffset()) {
                 Toast.makeText(
                     this,
-                    R.string.azimuth_correction_applied,
+                    R.string.sensor_correction_applied,
                     Toast.LENGTH_SHORT
                 ).show()
             }

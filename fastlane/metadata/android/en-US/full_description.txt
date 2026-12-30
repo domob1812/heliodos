@@ -10,7 +10,7 @@ Stand in your garden, on a building plot, or any outdoor space, point your camer
 <li><b>Flexible location</b>: Uses your GPS location automatically, or lets you set any place on Earth manually.</li>
 <li><b>Custom time</b>: Simulate the sun's position at any time of day, not just right now. A built-in time selection bar lets you scrub the time of day with a slider, jump back or forward a day or week, and toggle back to live time.</li>
 <li><b>Camera selection</b>: Pinch to zoom to cycle through available back cameras (wide-angle, normal, telephoto).</li>
-<li><b>Azimuth calibration</b>: Swipe across the view to align the overlay with the real sun or moon, correcting horizontal heading offsets. The correction lasts only for the current session and can be reset with a double tap.</li>
+<li><b>Sensor calibration</b>: Swipe across the view to align the overlay with the real sun or moon, correcting both azimuth and altitude offsets. The correction lasts only for the current session and can be reset with a double tap.</li>
 </ul>
 
 <b>Use cases</b>
